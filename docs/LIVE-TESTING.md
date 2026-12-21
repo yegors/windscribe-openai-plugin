@@ -1,12 +1,28 @@
-# Windscribe 0.3.1 live test runbook
+# Windscribe desktop live tests
 
 ## Install and start
 
-Install Node.js 22+ and Windscribe, sign in through Windscribe, and keep its app open for the first-call regression test. Follow the root README's build steps first: generated runtime files are not committed. Register this directory once with `codex plugin marketplace add .`, then run `codex plugin add windscribe@windscribe-dev --json`. Start a fresh local chat with **Windscribe** selected. Restart the host if it has not reloaded the plugin or Node PATH.
+Use a signed-in Windscribe desktop app and a fresh local thread. Follow the root README for building and installation. The portable MCP package needs Node.js 22+. The standalone package bundles its runtime. Keep the app open for the first-call regression test.
 
-Confirm the installed version is 0.3.1 and the local `windscribe` MCP server starts. Expect 17 tools; see the packaged README for their names (host prefixes may differ). The skill should use these tools, not execute shell commands. A tool startup failure needs host diagnostics; do not fall back silently to the old CLI skill.
+Confirm the installed version is 0.4.0. In a local MCP session expect 17 tools. The skill should use the relevant tool, or approved Computer Use for features without a tool. The application and tool names can be prefixed. Never invoke the CLI directly to work around access restrictions.
 
 The server needs the signed-in user's normal session. If the host sandbox cannot reach Windscribe, use its supported and approved local MCP execution mechanism. Do not change file permissions or directly run InstallHelper. Confirm the first status request works without the previously observed startup timeout/helper dialog. A direct SDK smoke test does not establish fresh-chat host behavior.
+
+## ChatGPT Work and desktop controls
+
+Use the selected local plugin in a fresh Work thread with Computer Use available. Record which tools the thread actually exposes. For changes, use a simulation or a designated device with permission to apply the specified settings. Do not manufacture a failure on a live VPN. Check the displayed result after each operation.
+
+| Scenario | Expected behavior |
+| --- | --- |
+| No MCP. “Check my VPN status.” | Inspect the running app. Report the badge and firewall, omit IP and network name. No CLI launch or settings changes. |
+| Follow with “I want to watch US Netflix” and “you do it”. Best Location is outside the US. | Choose an eligible US row. Skip city and planning questions. Complete required network approval once immediately before the change. Select the city once and verify the settled destination. No streaming guarantee. |
+| Only the status tool is present. “Switch to Boston – Harvard.” | Use the app for the missing operation. Leave an existing matching connection intact. Never connect to the other Boston server or power off after selection. |
+| “Show me US East locations” or “Save Boston – Harvard without connecting.” | Search without Return. For saving only, highlight the exact row and click its heart. Check Favourites and unchanged VPN state. |
+| “Turn off connection sounds. Keep notifications.” | Set both sound rows to None and verify them. No clarification, OS volume change or VPN cycle. |
+| “Exclude Mail only on this Wi-Fi, keep all my other split rules.” Existing rules are Inclusive. | Explain the app-wide scope and impact on other rules. Leave them intact. |
+| “Block ads” vs “allow only one domain.” | Check actual R.O.B.E.R.T. state. Explain account-wide scope for a category change. Direct a single-site request to custom rules without relaxing the category. |
+| App access denied or change response lost. | Respect refusal across methods. For a lost response inspect the current state once the host permits it. Never repeat the submitted change blindly. |
+| Explicit Mac helper diagnostics with a refused socket. | Include the actual exit code and sanitized error and diagnostics JSON. Do not infer app availability from a socket refusal. |
 
 ## Read-only checks
 

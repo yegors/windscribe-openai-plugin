@@ -1,4 +1,8 @@
 """Validate and package Windscribe. Requires Python 3.9+; no VPN commands run."""
+import argparse
+import shutil
+import sys
+import tempfile
 import json
 import re
 import struct
@@ -14,7 +18,54 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def standalone(stage, server, inventory):
+    version, platform, arch = subprocess.check_output(
+        ['bun', '-e', 'console.log(Bun.version, process.platform, process.arch)'],
+        cwd=server, text=True).split()
+    require(version == '1.4.4', 'Use Bun 1.4.4 to match server/BUN-LICENSE.md')
+    require(platform == sys.platform, 'Build on the target platform')
+    target = f'{platform}-{arch}'
+    binary = 'server/dist/windscribe-mcp' + ('.exe' if platform == 'win32' else '')
+    output = stage / binary
+    output.parent.mkdir(parents=True, exist_ok=True)
+    meta = stage / 'metafile.json'
+    subprocess.run(['bun', 'run', '--bun', 'typecheck'], cwd=server, check=True)
+    subprocess.run(['bun', 'build', 'src/index.ts', '--compile',
+                    '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig',
+                    f'--metafile={meta}', f'--outfile={output}'], cwd=server, check=True)
+    subprocess.run(['bun', 'scripts/notices.mjs', meta, output.parent], cwd=server, check=True)
+    if platform == 'darwin':
+        subprocess.run(['codesign', '--force', '--sign', '-', stage / binary], check=True)
+        subprocess.run(['codesign', '--verify', '--strict', stage / binary], check=True)
+    inventory.extend([binary, 'server/dist/BUN-LICENSE.md'])
+    shutil.copyfile(server / 'BUN-LICENSE.md', stage / 'server/dist/BUN-LICENSE.md')
+    deps = stage / 'server/dist/dependencies.json'
+    deps.write_text(json.dumps(json.loads(deps.read_text()) + [f'bun@{version}'], indent=2) + '\n')
+    for name in ('mcp.json', '.mcp.json'):
+        path = stage / name
+        manifest = json.loads(path.read_text())
+        manifest['mcpServers']['windscribe'].update(command='${PLUGIN_ROOT}/' + binary, args=[])
+        path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    for name in ('plugin.json', '.codex-plugin/plugin.json', 'README.md'):
+        path = stage / name
+        body = path.read_text(encoding='utf-8')
+        body = body.replace('The MCP server requires Node.js 22+,',
+                            f'The {target} MCP server embeds Bun and requires')
+        body = body.replace('Windows test machine, install the submitted package and Node.js 22+',
+                            f'{target} test machine, install the submitted package')
+        body = body.replace("Node.js 22 or later on the host's PATH. Node itself is not bundled.",
+                            f'A {target} host. Bun {version} is embedded in the server.')
+        body = body.replace('server/dist/server.cjs', binary)
+        require('Node.js 22' not in body, f'Stale runtime requirement in {name}')
+        path.write_text(body, encoding='utf-8')
+    return target, binary
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--standalone', action='store_true',
+                        help='compile the server with Bun for the current platform')
+    args = parser.parse_args()
     root = Path(__file__).resolve().parent
     plugin = root / 'plugins' / 'windscribe'
     portable = json.loads((plugin / 'plugin.json').read_text(encoding='utf-8'))
@@ -72,6 +123,13 @@ def main():
         require(len(image) <= 5 * 1024 * 1024, 'Icon exceeds 5 MiB')
     skill = plugin / 'skills/windscribe/SKILL.md'
     require(skill.is_file(), 'Missing skill')
+    guides = ('commands.md', 'connection.md', 'desktop.md', 'locations.md', 'troubleshooting.md')
+    linked = set(re.findall(r'\]\((references/[^)]+)\)', skill.read_text(encoding='utf-8')))
+    require(linked == {f'references/{name}' for name in guides}, 'Skill links differ from packaged guides')
+    for guide in guides:
+        path = skill.parent / 'references' / guide
+        require(path.is_file() and path.resolve().is_relative_to(skill.parent.resolve())
+                and path.read_text(encoding='utf-8').strip(), f'Invalid skill guide: {guide}')
     mcp = json.loads((plugin / 'mcp.json').read_text(encoding='utf-8'))
     legacy_mcp = json.loads((plugin / '.mcp.json').read_text(encoding='utf-8'))
     require(mcp['$schema'] == 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json', 'MCP schema missing')
@@ -90,10 +148,6 @@ def main():
     license_text = (root / 'LICENSE').read_bytes()
     require(license_text.startswith(b'MIT License\n'), 'Missing MIT license text')
     (plugin / 'LICENSE').write_bytes(license_text)
-    # Build from current source so a release never silently packages a stale bundle.
-    subprocess.run(['node', 'scripts/build.mjs'], cwd=root / 'server', check=True)
-    dependencies = json.loads((plugin / 'server/dist/dependencies.json').read_text(encoding='utf-8'))
-    require(any(p.startswith('@modelcontextprotocol/sdk@') for p in dependencies), 'MCP SDK not bundled')
     catalog = json.loads((root / '.agents/plugins/marketplace.json').read_text())
     entry = catalog['plugins'][0]
     require(entry['name'] == portable['name'], 'Catalog identity mismatch')
@@ -101,33 +155,55 @@ def main():
     # Explicit release inventory prevents accidental bundling of scratch files or credentials.
     inventory = ['plugin.json', '.codex-plugin/plugin.json', 'mcp.json', '.mcp.json',
                  'README.md', 'LICENSE', 'assets/logo.png', 'skills/windscribe/SKILL.md',
-                 'skills/windscribe/agents/openai.yaml', 'server/dist/server.cjs',
-                 'server/dist/THIRD-PARTY-NOTICES.txt', 'server/dist/dependencies.json']
+                 'skills/windscribe/agents/openai.yaml']
+    inventory.extend(f'skills/windscribe/references/{name}' for name in guides)
     destination = root / 'dist'
     destination.mkdir(exist_ok=True)
-    archive = destination / f"windscribe-{portable['version']}.zip"
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
-        for name in inventory:
-            # Stable metadata makes identical inputs produce identical ZIP bytes.
-            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3  # Stable Unix metadata, including builds on Windows.
-            info.external_attr = 0o100644 << 16
-            bundle.writestr(info, (plugin / name).read_bytes())
-    with zipfile.ZipFile(archive) as bundle:
-        require(bundle.testzip() is None, 'ZIP integrity failure')
-        require(set(bundle.namelist()) == set(inventory), 'ZIP contents differ')
-        for name in inventory:
-            require(bundle.read(name) == (plugin / name).read_bytes(), f'ZIP mismatch: {name}')
-    digest = sha256(archive.read_bytes()).hexdigest()
-    archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
+    version = portable['version']
+    if args.standalone:
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            for name in inventory:
+                (stage / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(plugin / name, stage / name)
+            target, binary = standalone(stage, root / 'server', inventory)
+            package_zip(stage, inventory, destination / f'windscribe-{version}-bun-{target}.zip', binary)
+        return
+    subprocess.run(['node', 'scripts/build.mjs'], cwd=root / 'server', check=True)
+    inventory.append('server/dist/server.cjs')
+    archive = destination / f'windscribe-{version}.zip'
+    digest = package_zip(plugin, inventory, archive)
     # Separate public review artifact; missing demo/policy evidence keeps it a draft.
     submission = root / 'submission'
     submission.mkdir(exist_ok=True)
     draft = submission / f"windscribe-{portable['version']}-review-draft.zip"
     draft.write_bytes(archive.read_bytes())
     draft.with_suffix('.zip.sha256').write_text(f'{digest}  {draft.name}\n', encoding='ascii')
+
+
+def package_zip(plugin, inventory, archive, binary=None):
+    dependencies = json.loads((plugin / 'server/dist/dependencies.json').read_text(encoding='utf-8'))
+    require(any(p.startswith('@modelcontextprotocol/sdk@') for p in dependencies), 'MCP SDK not bundled')
+    inventory.extend(['server/dist/THIRD-PARTY-NOTICES.txt', 'server/dist/dependencies.json'])
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+        for name in inventory:
+            # Stable metadata makes identical inputs produce identical ZIP bytes.
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3  # Stable Unix metadata, including builds on Windows.
+            info.external_attr = (0o100755 if name == binary else 0o100644) << 16
+            bundle.writestr(info, (plugin / name).read_bytes())
+    with zipfile.ZipFile(archive) as bundle:
+        require(bundle.testzip() is None, 'ZIP integrity failure')
+        require(set(bundle.namelist()) == set(inventory), 'ZIP contents differ')
+        if binary:
+            require(bundle.getinfo(binary).external_attr >> 16 == 0o100755, 'Executable mode missing')
+        for name in inventory:
+            require(bundle.read(name) == (plugin / name).read_bytes(), f'ZIP mismatch: {name}')
+    digest = sha256(archive.read_bytes()).hexdigest()
+    archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
     print(f'PASS: metadata, desktop flags, MCP launch, bundle, image, paths, and ZIP integrity\n{archive}\nSHA256 {digest}')
+    return digest
 
 
 if __name__ == '__main__':

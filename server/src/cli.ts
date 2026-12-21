@@ -8,7 +8,8 @@ import lockfile from 'proper-lockfile';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export class CliError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
+  readonly code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; }
 }
 
 export async function findCli(env = process.env, platform = process.platform) {
@@ -35,7 +36,7 @@ export async function findCli(env = process.env, platform = process.platform) {
 }
 
 // Never return arbitrary CLI output: status may contain an IP or account usage.
-export function classifyFailure(output) {
+export function classifyFailure(output: string) {
   if (/app did not start in time|access is denied|permission denied|InstallHelper/i.test(output))
     return new CliError('APP_ACCESS', 'Cannot reach Windscribe. Run this MCP server in the signed-in user session through the host-approved execution path; a sandbox can prevent access even when the app is running.');
   if (/already running|another instance|another command/i.test(output))
@@ -51,15 +52,16 @@ export function classifyFailure(output) {
   return new CliError('CLI_FAILED', 'Windscribe rejected the command. Check the app for details; no alternate action was attempted.');
 }
 
-export function runProcess(executable, args, { signal, timeoutMs = 10000, maxBytes = 65536 } = {}) {
+export type RunOptions = { signal?: AbortSignal; timeoutMs?: number; maxBytes?: number };
+export function runProcess(executable: string, args: string[], { signal, timeoutMs = 10000, maxBytes = 65536 }: RunOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new CliError('CANCELLED', 'Request cancelled before execution.'));
     let child;
     try { child = spawn(executable, args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch { return reject(new CliError('SPAWN_FAILED', 'Unable to start the Windscribe CLI.')); }
-    const stdout = [], stderr = [];
-    let bytes = 0, failure, finished = false, drainTimer;
-    const fail = error => {
+    const stdout: Buffer[] = [], stderr: Buffer[] = [];
+    let bytes = 0, failure: CliError | undefined, finished = false, drainTimer: NodeJS.Timeout | undefined;
+    const fail = (error: CliError) => {
       failure ??= error;
       // Kill only our CLI child. Never terminate Windscribe's app or service.
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -68,14 +70,14 @@ export function runProcess(executable, args, { signal, timeoutMs = 10000, maxByt
     const timer = setTimeout(() => fail(new CliError('CLI_TIMEOUT', 'Windscribe CLI timed out. A submitted change may still be in progress; check status before retrying.')), timeoutMs);
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    const collect = chunks => chunk => {
+    const collect = (chunks: Buffer[]) => (chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > maxBytes) return fail(new CliError('OUTPUT_LIMIT', 'Windscribe returned more output than expected.'));
       chunks.push(chunk);
     };
     child.stdout.on('data', collect(stdout));
     child.stderr.on('data', collect(stderr));
-    const finish = (code, error) => {
+    const finish = (code: number | null, error?: CliError) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
@@ -99,14 +101,16 @@ export function runProcess(executable, args, { signal, timeoutMs = 10000, maxByt
 }
 
 export class SerialExecutor {
+  readonly useLock: boolean;
+  readonly lockPath: string;
   #tail = Promise.resolve();
-  constructor({ useLock = true, lockPath } = {}) {
+  constructor({ useLock = true, lockPath }: { useLock?: boolean; lockPath?: string } = {}) {
     this.useLock = useLock;
     this.lockPath = lockPath || join(tmpdir(), `windscribe-mcp-${createHash('sha256').update(homedir()).digest('hex').slice(0, 20)}`);
   }
-  async run(fn, signal) {
+  async run<T>(fn: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
     const previous = this.#tail;
-    let unlockQueue;
+    let unlockQueue!: () => void;
     this.#tail = new Promise(resolve => { unlockQueue = resolve; });
     // Cancelled waiters still hold their queue slot until their predecessor finishes.
     await previous;
@@ -126,7 +130,7 @@ export class SerialExecutor {
               onCompromised: () => controller.abort()
             });
           } catch (e) {
-            if (e.code !== 'ELOCKED') throw new CliError('LOCK_FAILED', 'Cannot acquire the local Windscribe command lock.');
+            if (!(e instanceof Error) || !('code' in e) || e.code !== 'ELOCKED') throw new CliError('LOCK_FAILED', 'Cannot acquire the local Windscribe command lock.');
             if (Date.now() >= until) throw new CliError('CLI_BUSY', 'Another chat is controlling Windscribe. Try again after it finishes. A crashed server lock expires after two minutes.');
             await delay(100);
           }
@@ -141,8 +145,10 @@ export class SerialExecutor {
 }
 
 export class WindscribeCli {
-  constructor({ executable, runner = runProcess } = {}) { this.executable = executable; this.runner = runner; }
-  async run(args, signal, options = {}) {
+  private executable?: string;
+  private readonly runner: typeof runProcess;
+  constructor({ executable, runner = runProcess }: { executable?: string; runner?: typeof runProcess } = {}) { this.executable = executable; this.runner = runner; }
+  async run(args: string[], signal?: AbortSignal, options: Omit<RunOptions, "signal"> = {}) {
     this.executable ||= await findCli();
     return this.runner(this.executable, args, { ...options, signal });
   }

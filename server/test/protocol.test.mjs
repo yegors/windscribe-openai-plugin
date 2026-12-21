@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createServer } from '../src/server.mjs';
-import { WindscribeService } from '../src/service.mjs';
-import { SerialExecutor } from '../src/cli.mjs';
+import { createServer } from '../src/server.ts';
+import { WindscribeService } from '../src/service.ts';
+import { CliError, SerialExecutor } from '../src/cli.ts';
 
 test('MCP initialize/list/call yields seventeen annotated, schema-validated tools', async () => {
   const calls = [];
@@ -38,5 +39,33 @@ test('MCP initialize/list/call yields seventeen annotated, schema-validated tool
     const invalid = await client.callTool({ name: 'connect', arguments: { location: ';whoami' } });
     assert.equal(invalid.isError, true);
     assert.deepEqual(calls, [['status']]);
+  } finally { await client.close(); await server.close(); }
+});
+
+test('all example inputs in the packaged skill pass MCP and service validation without executing commands', async () => {
+  const guide = new URL('../../plugins/windscribe/skills/windscribe/references/commands.md', import.meta.url);
+  const rows = (await readFile(guide, 'utf8')).split('\n').filter(line => line.startsWith('| `'));
+  const service = new WindscribeService({
+    platform: 'linux', executor: new SerialExecutor({ useLock: false }),
+    cli: { async run() { throw new CliError('MOCK_CLI', 'Reached the CLI stub.'); } }
+  });
+  const server = createServer(service);
+  const client = new Client({ name: 'skill-examples', version: '1.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a); await client.connect(b);
+  try {
+    const { tools } = await client.listTools();
+    const documented = [];
+    for (const row of rows) {
+      const [, name, ...cells] = row.split('`');
+      documented.push(name);
+      const examples = cells.filter(value => value.startsWith('{'));
+      assert.ok(examples.length, `Missing example for ${name}`);
+      for (const example of examples) {
+        const result = await client.callTool({ name, arguments: JSON.parse(example) });
+        assert.equal(result.structuredContent?.error?.code, 'MOCK_CLI', `${name} ${example}`);
+      }
+    }
+    assert.deepEqual(documented.sort(), tools.map(tool => tool.name).sort());
   } finally { await client.close(); await server.close(); }
 });

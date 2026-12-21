@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WindscribeService, parseStatus, parsePorts } from '../src/service.mjs';
-import { SerialExecutor, CliError } from '../src/cli.mjs';
+import { WindscribeService, parseStatus, parsePorts } from '../src/service.ts';
+import { SerialExecutor, CliError } from '../src/cli.ts';
 
 const disconnected = 'Internet connectivity: available\nLogin state: Logged in\nFirewall state: Off\nConnect state: Disconnected\nPublic IP: 192.0.2.10\nData usage: SECRET';
 const connected = 'Internet connectivity: available\nLogin state: Logged in\nFirewall state: Off\nConnect state: Connected: Toronto\nProtocol: WireGuard:443';
+// Windscribe 2.25.8 formats status as aligned label/value pairs.
+const current = [
+  'Login:       Logged in', 'Connection:  Connected to Boston - Harvard',
+  'Protocol:    WireGuard:443', 'IP:          192.0.2.1 (VPN)',
+  'Firewall:    Off', 'Data usage:  1.25 GB / Unlimited',
+  'Internet:    Available', 'Update:      2.26.0 available'
+].join('\r\n');
 function fixture(replies) {
   const calls = [];
   const cli = { async run(args) {
@@ -27,6 +34,62 @@ test('status omits IP and account usage, preserves unknowns and tunnel qualifier
   assert.equal(parseStatus(connected.replace('Toronto', 'Toronto [Network interference]')).validation, 'interference');
   assert.equal(parseStatus('unknown localized text').connection, 'unknown');
   assert.equal(parseStatus('unknown localized text').loggedIn, null);
+});
+test('aligned CLI status returns only operational fields, including the actual city and update', async () => {
+  const result = await fixture([current]).service.call('get_status', {});
+  assert.deepEqual(result, { ok: true, action: 'get_status', status: {
+    connection: 'connected', location: 'Boston - Harvard', validation: 'passed', loggedIn: true,
+    firewall: 'off', protocol: 'WireGuard', port: 443, internet: 'available',
+    updateAvailableVersion: '2.26.0', warnings: []
+  } });
+  const loggedOut = parseStatus('Login:     Logged out\nFirewall:  Always On\nInternet:  Unavailable');
+  assert.equal(loggedOut.loggedIn, false);
+  assert.equal(loggedOut.connection, 'unknown');
+  assert.equal(loggedOut.internet, 'unavailable');
+  assert.equal(loggedOut.firewall, 'always_on');
+  assert.deepEqual(loggedOut.warnings, []);
+  assert.equal(parseStatus('Connection:  Connecting to Boston - Harvard').connection, 'connecting');
+  assert.equal(parseStatus('Connection:  Disconnecting').connection, 'disconnecting');
+  assert.equal(parseStatus('Connection:  Connected (checking the connection)').location, null);
+  assert.equal(parseStatus('Connection:  Connected to Boston (unreported test)').validation, 'unknown');
+});
+test('aligned connection checks gate verification and never reissue the change', async () => {
+  const idle = 'Login: Logged in\nConnection: Disconnected\nFirewall: Off\nInternet: Available';
+  const pending = current.replace('Harvard', 'Harvard (checking the connection)');
+  const failed = current.replace('Harvard', 'Harvard (network interference detected)');
+  assert.equal(parseStatus(pending).validation, 'pending');
+  const a = fixture([idle, '', pending, current]);
+  assert.equal((await a.service.call('connect', {location: 'Harvard'})).verified, true);
+  assert.deepEqual(a.calls, [['status'], ['connect', '-n', 'Harvard'], ['status'], ['status']]);
+  const b = fixture([idle, '', failed]);
+  const result = await b.service.call('connect', { location: 'Harvard' });
+  assert.equal(result.error.code, 'NETWORK_INTERFERENCE');
+  assert.equal(result.status.location, 'Boston - Harvard');
+  assert.equal(result.status.validation, 'interference');
+  assert.equal(result.verified, false);
+  const c = fixture([idle.replace('Firewall: Off', 'Firewall: Always On')]);
+  assert.equal((await c.service.call('set_firewall', { enabled: false })).error.code, 'FIREWALL_POLICY');
+  assert.deepEqual(c.calls, [['status']]);
+});
+test('an unchanged old tunnel cannot verify a non-blocking location switch', async () => {
+  const switched = current.replace('Boston - Harvard', 'Toronto - Example');
+  const a = fixture([current, '', current, switched]);
+  const result = await a.service.call('connect', { location: 'Toronto' });
+  assert.equal(result.verified, true);
+  assert.equal(result.status.location, 'Toronto - Example');
+  assert.deepEqual(a.calls, [['status'], ['connect', '-n', 'Toronto'], ['status'], ['status']]);
+  const b = fixture([current, '', current]);
+  b.service.verifyMs = 0;
+  const stale = await b.service.call('connect', { location: 'Toronto' });
+  assert.equal(stale.verified, false);
+  assert.equal(stale.error.code, 'VERIFICATION_TIMEOUT');
+  assert.equal(stale.status.location, 'Boston - Harvard');
+});
+test('static location output never includes the device name, even when it contains a dash', async () => {
+  for (const heading of ['Device name: Person - laptop', '(Device name: Person - laptop)']) {
+    const { service } = fixture([heading + '\n\nParis - 192.0.2.99']);
+    assert.deepEqual((await service.call('show_locations', { kind: 'static' })).locations, ['Paris - 192.0.2.99']);
+  }
 });
 test('ports require an actual port list, never infer numbers from error prose', () => {
   assert.deepEqual(parsePorts('443, 80, 443\n'), [443, 80]);

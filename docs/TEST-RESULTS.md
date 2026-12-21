@@ -1,5 +1,17 @@
 # Windscribe test results
 
+## Desktop skill and Bun package, 0.4.0
+
+Tested December 18, 2026 on Apple Silicon with Windscribe Desktop 2.25.8.
+
+- All 48 automated tests passed on Bun and Node. They cover both CLI status formats, pending checks, network interference, an unchanged previous tunnel during switching, and the examples for all 17 tools. The example test exercises actual MCP and service validation with a stub CLI.
+- Both package builds passed. Each contains the skill and its five guides. The extracted portable server and standalone executable passed live MCP discovery, status, WireGuard ports, CLI info, public/VPN IP and usage checks. The Mac executable passed signature validation and ran with no Node or Bun on PATH.
+- The installed local test alias matched the standalone contents after renaming. It returned the catalog, available presets and port lists for all six Mac protocols. The one-shot status socket returned validated connection state with the CLI path deliberately unavailable.
+- With explicit approval, Computer Use connected the running app to Boston – Harvard by selecting the city once. The window, MCP and socket agreed on the resulting connection. Inspection covered search, keyboard selection, Favourites, protocol controls and preferences without further VPN or firewall changes. Sensitive or disruptive screens were reviewed in the [2.25.8 source](https://github.com/Windscribe/Desktop-App/tree/v2.25.8/src/client/frontend/gui).
+- Simulated Work conversations exercised regional follow-ups, favourites, sounds, conflicting split rules and a single-site exception. A fresh ChatGPT Work conversation with this build, live changes to individual preferences, live MCP mutations, other operating systems and public distribution remain unverified. The Mac signature is ad hoc for local testing.
+
+The following entries describe earlier packages.
+
 ## MIT source release checks - October 23, 2026
 
 Added the MIT license with Windscribe as copyright holder, matching the existing author metadata. Both plugin manifests, the server package, and the lockfile declare MIT. The build copies the authoritative root license into the plugin, and both generated archives now contain 12 files including `LICENSE` and the existing third-party notices.

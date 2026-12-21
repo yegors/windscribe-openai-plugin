@@ -1,9 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "windscribe",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "license": "MIT",
-  "description": "Control your installed Windscribe VPN through a bundled local MCP server.",
+  "description": "Manage the Windscribe VPN and desktop settings with local MCP tools and approved desktop controls.",
   "author": {
     "name": "Windscribe",
     "url": "https://windscribe.com"
@@ -15,18 +15,18 @@
       "interface": {
         "displayName": "Windscribe",
         "shortDescription": "Control your Windscribe VPN",
-        "longDescription": "Control your installed Windscribe VPN from a local desktop chat. Check connection, firewall, public or VPN IP, data allowance and CLI capabilities; connect to regular, static or last destinations; manage protocols, IP rotation and favorites; sign out or request an app update. Requires Node.js 22+, Windscribe with its modern CLI and a host that permits local MCP execution. Uses your existing Windscribe session; sign in through Windscribe. Requested operational data is returned to the chat host. Network changes can interrupt connectivity. Optional Linux headless commands require support in the installed CLI. Raw diagnostic upload, billing and browser extension control are not supported.",
+        "longDescription": "Use your installed Windscribe app to check status, data usage or IP, connect to a region, switch servers, manage the firewall and more. Where the host permits Computer Use, the skill can operate Windscribe directly when a tool is absent and handle desktop preferences such as split tunneling, DNS, R.O.B.E.R.T. filtering, network rules, appearance and notifications. The MCP server requires Node.js 22+, Windscribe with its modern CLI and a host that supports local MCP. Sign in through Windscribe. Operational results and app views may expose your IP, network name or account details to the chat host. Network changes can interrupt connectivity. Filtering changes can affect other devices. Some features depend on your platform, account and permissions. Raw diagnostic upload, billing and browser extension control are outside this plugin.",
         "category": "Security",
         "defaultPrompt": [
           "Check my Windscribe connection status.",
           "Connect Windscribe to Toronto and verify the connection.",
-          "Disconnect Windscribe and report the firewall state."
+          "Check my Windscribe split tunneling settings without changing them."
         ],
         "developerName": "Windscribe",
         "capabilities": [
           "Check VPN status",
           "Connect and disconnect",
-          "Manage VPN firewall"
+          "Manage desktop preferences"
         ],
         "websiteURL": "https://windscribe.com",
         "supportURL": "https://github.com/yegors/windscribe-openai-plugin",
@@ -95,7 +95,7 @@
         "commerce_description": "This release uses existing Windscribe accounts only. It contains no purchases, subscription plans, upgrade promotions, payment collection or checkout links. Future commerce plans are outside this submitted version."
       },
       "publication": {
-        "release_notes": "0.3.2: Updates the privacy policy URL to https://windscribe.com/privacy/chatgpt in both plugin manifests for OpenAI review.",
+        "release_notes": "Adds desktop workflows for local ChatGPT Work sessions with approved Computer Use, including location changes, split tunneling, DNS and filtering. Supports the Windscribe 2.25.8 CLI status format and checks for stale connections during a switch.",
         "countries": []
       }
     }

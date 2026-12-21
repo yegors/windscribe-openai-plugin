@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { runProcess, SerialExecutor, classifyFailure, findCli } from '../src/cli.mjs';
+import { runProcess, SerialExecutor, classifyFailure, findCli } from '../src/cli.ts';
 
 test('process runner passes arguments literally, including shell syntax', async () => {
   const literal = 'Toronto; echo injected & $(whoami)';

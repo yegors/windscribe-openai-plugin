@@ -1,6 +1,6 @@
 interface:
   display_name: "Windscribe"
-  short_description: "Control and verify your local Windscribe VPN"
+  short_description: "Control Windscribe VPN and desktop settings"
   default_prompt: "Use $windscribe to check my current Windscribe connection and firewall state."
 dependencies:
   tools:

@@ -1,9 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WindscribeService, resultSchema, connectSchema, portsSchema, firewallSchema, locationsSchema, emptySchema } from './service.mjs';
-import { featureTools } from './features.mjs';
+import { WindscribeService, resultSchema, connectSchema, portsSchema, firewallSchema, locationsSchema, emptySchema } from './service.ts';
+import { featureTools } from './features.ts';
 
 export function createServer(service = new WindscribeService()) {
-  const server = new McpServer({ name: 'windscribe', version: '0.3.2' });
+  const server = new McpServer({ name: 'windscribe', version: '0.4.0' });
   const tools = [
     ['get_status', 'Windscribe status', 'Read login, connection, protocol, firewall and reported update availability. For public IP use get_public_ip; for allowance use get_account_usage. May start Windscribe if not running.', emptySchema, true],
     ['list_ports', 'Windscribe protocol ports', 'Read supported ports for a VPN protocol.', portsSchema, true],
@@ -12,7 +12,7 @@ export function createServer(service = new WindscribeService()) {
     ['disconnect', 'Disconnect Windscribe', 'Disconnect this computer from the VPN and report firewall state. Does not disable the firewall or log out. May expose traffic if the firewall is off.', emptySchema, true],
     ['set_firewall', 'Set Windscribe firewall', 'Enable or disable the VPN kill switch. Enabling can block internet access while disconnected; disabling can expose traffic. Respects Always On policy. Use only when this firewall change is requested.', firewallSchema, true],
     ...featureTools
-  ];
+  ] as const;
   // CLI inspection can start the desktop app; locations can open a GUI picker.
   // Classify actual effects explicitly, independently of whether data is returned.
   const effects = {
@@ -39,9 +39,9 @@ export function createServer(service = new WindscribeService()) {
     server.registerTool(name, {
       title, description: description + (name !== 'get_cli_info' ? ' Invoking the CLI may start the local Windscribe app if it is not running.' : ''), inputSchema, outputSchema: resultSchema,
       annotations: { readOnlyHint, destructiveHint, idempotentHint, openWorldHint }
-    }, async (args, extra) => {
+    }, async (args: unknown, extra: { signal: AbortSignal }) => {
       const result = await service.call(name, args, extra.signal);
-      return { isError: !result.ok, content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      return { isError: !result.ok, content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
     });
   }
   return server;

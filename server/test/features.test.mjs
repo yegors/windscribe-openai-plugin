@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WindscribeService, parseStatus, resultSchema } from '../src/service.mjs';
-import { SerialExecutor, CliError } from '../src/cli.mjs';
-import { parseIp, parseCliInfo } from '../src/features.mjs';
+import { WindscribeService, parseStatus, resultSchema } from '../src/service.ts';
+import { SerialExecutor, CliError } from '../src/cli.ts';
+import { parseIp, parseCliInfo } from '../src/features.ts';
 
 const idle = 'Internet connectivity: available\nLogin state: Logged in\nFirewall state: On\nConnect state: Disconnected\nPublic IP: 192.0.2.10\nData usage: 1.2 GiB / Unlimited';
 const connected = idle.replace('Disconnected', 'Connected: Toronto').replace('Public IP', 'VPN IP');
@@ -41,6 +41,17 @@ test('usage is separately requested; basic status excludes IP and usage', async 
   assert.ok(!JSON.stringify(parseStatus(idle)).includes('192.0.2.10'));
   assert.ok(!JSON.stringify(parseStatus(idle)).includes('GiB'));
   assert.equal((await fixture([signedOut]).call('get_account_usage')).error.code, 'USAGE_UNAVAILABLE');
+});
+test('current CLI separates public and VPN IPs, allowances and preset help', async () => {
+  assert.deepEqual(parseIp('IP:          192.0.2.123 (public)\r\nFirewall:    Off'), { ip: '192.0.2.123', ipKind: 'public' });
+  assert.deepEqual(parseIp('IP:          2001:db8::23 (VPN)'), { ip: '2001:db8::23', ipKind: 'vpn' });
+  for (const value of ['IP: 192.0.2.1', 'IP: 192.0.2.1 (unknown)', 'IP: \n192.0.2.1 (VPN)', 'IP: pending (VPN)']) {
+    assert.throws(() => parseIp(value), { code: 'IP_UNAVAILABLE' });
+  }
+  const usage = await fixture(['Data usage:  1.25 GB / Unlimited\r\nInternet:    Available']).call('get_account_usage');
+  assert.deepEqual(usage.usage, { used: '1.25 GB', total: 'Unlimited' });
+  const a = fixture([help, 'A - Example\r\nB - Example\r\n\r\nTo use a preset, open Preferences...\r\nmore help']);
+  assert.deepEqual((await a.call('list_amneziawg_presets')).presets, ['A - Example', 'B - Example']);
 });
 test('status handles upstream pending prefix, unavailable internet, logged-out omission, updates', async () => {
   assert.equal(parseStatus(connected.replace('Connect state:', '*Connect state:')).validation, 'pending');
